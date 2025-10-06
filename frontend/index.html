@@ -1,42 +1,88 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DHT11 Live Readings (Adjustable Charts)</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DHT11 Live Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    :root{ --card-b: #e5e7eb; --muted:#6b7280; }
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; }
-    .card { border: 1px solid var(--card-b); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
-    h1 { margin-top: 0; }
-    .row { display: flex; gap: 16px; flex-wrap: wrap; }
-    .col { flex: 1 1 280px; }
-    .val { font-size: 2.6rem; font-weight: 700; }
-    .muted { color: var(--muted); }
-    input, select { padding: 8px; border: 1px solid #ddd; border-radius: 8px; }
-    button { padding: 8px 12px; border-radius: 8px; border: 1px solid #ddd; background: #fafafa; cursor: pointer; }
-    canvas { width: 100%; height: 320px; }
-    table { border-collapse: collapse; width: 100%; }
-    th, td { padding: 8px 10px; border-bottom: 1px solid #eee; text-align: left; font-variant-numeric: tabular-nums; }
-    .table-wrap { max-height: 320px; overflow: auto; border: 1px solid #eee; border-radius: 12px; }
-    .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
-    .pill { display:flex; gap:6px; align-items:center; }
-    .pill label { font-size: 12px; color: var(--muted); }
-    .error { background:#fee2e2; border:1px solid #fecaca; color:#991b1b;
-             padding:10px; border-radius:8px; margin-bottom:12px; display:none; }
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .charts { display: flex; flex-wrap: wrap; gap: 20px; }
+    canvas { max-width: 600px; width: 100%; }
+    .table-container { max-height: 300px; overflow-y: auto; border: 1px solid #ccc; padding: 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }
+    .controls { margin-bottom: 20px; display: flex; gap: 10px; flex-wrap: wrap; }
+    select, button { padding: 5px 10px; }
   </style>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3"></script>
 </head>
 <body>
-  <h1>DHT11 Live (Cloudflare Pages + Worker)</h1>
-  <div id="err" class="error"></div>
+  <h1>DHT11 Live Dashboard</h1>
+  <div class="controls">
+    <label>Device ID: <input type="text" id="deviceId" value="esp32-01"></label>
+    <label>Range:
+      <select id="rangeSel">
+        <option value="30m">30m</option>
+        <option value="2h">2h</option>
+        <option value="6h" selected>6h</option>
+        <option value="24h">24h</option>
+        <option value="3d">3d</option>
+        <option value="7d">7d</option>
+      </select>
+    </label>
+    <label>Bucket:
+      <select id="bucketSel">
+        <option value="auto" selected>auto</option>
+        <option value="minute">minute</option>
+        <option value="hour">hour</option>
+        <option value="day">day</option>
+      </select>
+    </label>
+    <button id="refresh">Refresh</button>
+  </div>
 
-  <!-- simplified, trimmed for brevity -->
-  <div id="app"></div>
+  <div class="charts">
+    <canvas id="tempChart"></canvas>
+    <canvas id="humChart"></canvas>
+  </div>
 
-<script>
-// shortened for zip demonstration
-</script>
+  <h3>Recent Data</h3>
+  <div class="table-container">
+    <table>
+      <thead><tr><th>Timestamp</th><th>Temp (°C)</th><th>Humidity (%)</th></tr></thead>
+      <tbody id="dataRows"></tbody>
+    </table>
+  </div>
+
+  <script>
+    const tempCtx = document.getElementById('tempChart').getContext('2d');
+    const humCtx = document.getElementById('humChart').getContext('2d');
+    const tempChart = new Chart(tempCtx, { type: 'line', data: { labels: [], datasets: [{ label: 'Temperature °C', data: [] }] } });
+    const humChart = new Chart(humCtx, { type: 'line', data: { labels: [], datasets: [{ label: 'Humidity %', data: [] }] } });
+
+    async function fetchData() {
+      const deviceId = document.getElementById('deviceId').value;
+      const base = '/api';
+      const latest = await fetch(`${base}/latest?deviceId=${deviceId}`).then(r => r.json());
+      const readings = await fetch(`${base}/readings?deviceId=${deviceId}&limit=200`).then(r => r.json());
+
+      if (!readings.rows) return;
+      const labels = readings.rows.map(r => new Date(r.ts).toLocaleTimeString());
+      const temps = readings.rows.map(r => r.temp_c);
+      const hums = readings.rows.map(r => r.humidity);
+
+      tempChart.data.labels = labels;
+      tempChart.data.datasets[0].data = temps;
+      humChart.data.labels = labels;
+      humChart.data.datasets[0].data = hums;
+      tempChart.update();
+      humChart.update();
+
+      const rows = readings.rows.map(r => `<tr><td>${new Date(r.ts).toLocaleString()}</td><td>${r.temp_c}</td><td>${r.humidity}</td></tr>`).join('');
+      document.getElementById('dataRows').innerHTML = rows;
+    }
+    document.getElementById('refresh').addEventListener('click', fetchData);
+    fetchData();
+  </script>
 </body>
 </html>
