@@ -1,88 +1,291 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DHT11 Live Dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    body { font-family: Arial, sans-serif; margin: 20px; }
-    .charts { display: flex; flex-wrap: wrap; gap: 20px; }
-    canvas { max-width: 600px; width: 100%; }
-    .table-container { max-height: 300px; overflow-y: auto; border: 1px solid #ccc; padding: 10px; }
-    table { width: 100%; border-collapse: collapse; }
-    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #ddd; }
-    .controls { margin-bottom: 20px; display: flex; gap: 10px; flex-wrap: wrap; }
-    select, button { padding: 5px 10px; }
+    :root{ --card-b:#e5e7eb; --muted:#6b7280; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin:24px; }
+    h1 { margin-top:0; }
+    .card { border:1px solid var(--card-b); border-radius:12px; padding:16px; margin-bottom:16px; }
+    .row { display:flex; gap:16px; flex-wrap:wrap; }
+    .col { flex:1 1 280px; }
+    .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:end; }
+    .pill { display:flex; gap:6px; align-items:center; }
+    .pill label { font-size:12px; color:var(--muted); }
+    input, select { padding:8px; border:1px solid #ddd; border-radius:8px; }
+    button { padding:8px 12px; border-radius:8px; border:1px solid #ddd; background:#fafafa; cursor:pointer; }
+    .val { font-size:2.6rem; font-weight:700; }
+    .muted { color:var(--muted); }
+    .chart-wrap { height:340px; }             /* steady chart height */
+    canvas { width:100%; height:100%; }
+    .table-wrap { max-height:320px; overflow:auto; border:1px solid #eee; border-radius:12px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:8px 10px; border-bottom:1px solid #eee; text-align:left; font-variant-numeric:tabular-nums; }
+    .error { background:#fee2e2; border:1px solid #fecaca; color:#991b1b;
+             padding:10px; border-radius:8px; margin-bottom:12px; display:none; }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3"></script>
 </head>
 <body>
-  <h1>DHT11 Live Dashboard</h1>
-  <div class="controls">
-    <label>Device ID: <input type="text" id="deviceId" value="esp32-01"></label>
-    <label>Range:
-      <select id="rangeSel">
-        <option value="30m">30m</option>
-        <option value="2h">2h</option>
-        <option value="6h" selected>6h</option>
-        <option value="24h">24h</option>
-        <option value="3d">3d</option>
-        <option value="7d">7d</option>
-      </select>
-    </label>
-    <label>Bucket:
-      <select id="bucketSel">
-        <option value="auto" selected>auto</option>
-        <option value="minute">minute</option>
-        <option value="hour">hour</option>
-        <option value="day">day</option>
-      </select>
-    </label>
-    <button id="refresh">Refresh</button>
+  <h1>DHT11 Live (Cloudflare)</h1>
+  <div id="err" class="error"></div>
+
+  <!-- Controls -->
+  <div class="card">
+    <div class="row">
+      <div class="col">
+        <label>Device ID</label>
+        <input id="deviceId" style="width:100%" value="esp32-01">
+      </div>
+      <div class="col controls">
+        <div class="pill">
+          <label for="rangeSel">Range</label>
+          <select id="rangeSel">
+            <option value="30m">30m</option>
+            <option value="2h">2h</option>
+            <option value="6h" selected>6h</option>
+            <option value="24h">24h</option>
+            <option value="3d">3d</option>
+            <option value="7d">7d</option>
+          </select>
+        </div>
+        <div class="pill">
+          <label for="bucketSel">Bucket</label>
+          <select id="bucketSel">
+            <option value="auto" selected>auto</option>
+            <option value="minute">minute</option>
+            <option value="hour">hour</option>
+            <option value="day">day</option>
+          </select>
+        </div>
+        <div class="pill">
+          <label for="limitSel">Fetch</label>
+          <select id="limitSel">
+            <option value="200">200 rows</option>
+            <option value="500" selected>500 rows</option>
+            <option value="2000">2000 rows</option>
+          </select>
+        </div>
+      </div>
+      <div class="col controls">
+        <div class="pill">
+          <label for="intervalSel">Auto</label>
+          <select id="intervalSel">
+            <option value="0">off</option>
+            <option value="5">5s</option>
+            <option value="10" selected>10s</option>
+            <option value="30">30s</option>
+            <option value="60">60s</option>
+          </select>
+        </div>
+        <button id="refresh">Refresh</button>
+        <button id="downloadCsv">Download CSV</button>
+      </div>
+    </div>
   </div>
 
-  <div class="charts">
-    <canvas id="tempChart"></canvas>
-    <canvas id="humChart"></canvas>
+  <!-- Charts -->
+  <div class="card">
+    <strong>Charts</strong>
+    <div class="row">
+      <div class="col"><div class="chart-wrap"><canvas id="tempChart"></canvas></div></div>
+      <div class="col"><div class="chart-wrap"><canvas id="humChart"></canvas></div></div>
+    </div>
   </div>
 
-  <h3>Recent Data</h3>
-  <div class="table-container">
-    <table>
-      <thead><tr><th>Timestamp</th><th>Temp (°C)</th><th>Humidity (%)</th></tr></thead>
-      <tbody id="dataRows"></tbody>
-    </table>
+  <!-- KPIs -->
+  <div class="row">
+    <div class="card col">
+      <div class="muted">Temperature (°C)</div>
+      <div id="tempVal" class="val">--</div>
+      <div id="tempTs" class="muted">—</div>
+    </div>
+    <div class="card col">
+      <div class="muted">Humidity (%)</div>
+      <div id="humVal" class="val">--</div>
+      <div id="humTs" class="muted">—</div>
+    </div>
   </div>
 
-  <script>
-    const tempCtx = document.getElementById('tempChart').getContext('2d');
-    const humCtx = document.getElementById('humChart').getContext('2d');
-    const tempChart = new Chart(tempCtx, { type: 'line', data: { labels: [], datasets: [{ label: 'Temperature °C', data: [] }] } });
-    const humChart = new Chart(humCtx, { type: 'line', data: { labels: [], datasets: [{ label: 'Humidity %', data: [] }] } });
+  <!-- Table -->
+  <div class="card">
+    <strong>Recent readings</strong>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Time</th><th>Temp (°C)</th><th>Humidity (%)</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </div>
 
-    async function fetchData() {
-      const deviceId = document.getElementById('deviceId').value;
-      const base = '/api';
-      const latest = await fetch(`${base}/latest?deviceId=${deviceId}`).then(r => r.json());
-      const readings = await fetch(`${base}/readings?deviceId=${deviceId}&limit=200`).then(r => r.json());
+<script>
+const $ = id => document.getElementById(id);
+let timer=null, tempChart, humChart, cachedRows=[];
 
-      if (!readings.rows) return;
-      const labels = readings.rows.map(r => new Date(r.ts).toLocaleTimeString());
-      const temps = readings.rows.map(r => r.temp_c);
-      const hums = readings.rows.map(r => r.humidity);
+// --- Error banner + JSON helper
+function showError(msg){ const e=$('err'); e.textContent=msg; e.style.display='block'; }
+async function fetchJson(url){
+  const r = await fetch(url, { headers:{accept:'application/json'} });
+  const text = await r.text();
+  if(!r.ok){ showError(`HTTP ${r.status}: ${text.slice(0,200)}`); throw new Error(text); }
+  try { return JSON.parse(text); } catch(e){ showError(`Bad JSON: ${text.slice(0,200)}`); throw e; }
+}
 
-      tempChart.data.labels = labels;
-      tempChart.data.datasets[0].data = temps;
-      humChart.data.labels = labels;
-      humChart.data.datasets[0].data = hums;
-      tempChart.update();
-      humChart.update();
+// --- Persist UI choices
+(function initSaved(){
+  ['deviceId','rangeSel','bucketSel','limitSel','intervalSel'].forEach(id=>{
+    const v=localStorage.getItem(id); if(v!==null && $(id)) $(id).value=v;
+    const el=$(id); if(el) el.addEventListener('change',()=>localStorage.setItem(id,el.value.trim()));
+  });
+})();
 
-      const rows = readings.rows.map(r => `<tr><td>${new Date(r.ts).toLocaleString()}</td><td>${r.temp_c}</td><td>${r.humidity}</td></tr>`).join('');
-      document.getElementById('dataRows').innerHTML = rows;
-    }
-    document.getElementById('refresh').addEventListener('click', fetchData);
-    fetchData();
-  </script>
+// --- Robust timestamp parser (D1 DATETIME -> UTC)
+function tsToMs(s){
+  if(typeof s==='number') return s;
+  if(s.includes('T') || s.endsWith('Z')) return Date.parse(s);
+  return Date.parse(s.replace(' ','T')+'Z'); // 'YYYY-MM-DD HH:MM:SS' => UTC
+}
+
+// --- Range/bucket helpers
+function parseRange(str){
+  const now=Date.now(), n=Number(str.slice(0,-1)), u=str.slice(-1);
+  let ms=0; if(u==='m') ms=n*60e3; if(u==='h') ms=n*3600e3; if(u==='d') ms=n*86400e3;
+  return {from:now-ms, to:now};
+}
+function chooseAutoBucket(rangeStr){
+  if(rangeStr.endsWith('m') || rangeStr==='2h') return 'minute';
+  if(rangeStr==='6h' || rangeStr==='24h') return 'hour';
+  return 'day';
+}
+
+// --- Aggregate + clean
+function aggregate(rows, rangeStr, bucketSel){
+  const {from}=parseRange(rangeStr);
+  const cleaned = rows
+    .map(r=>({x:tsToMs(r.ts), t:+r.temp_c, h:+r.humidity}))
+    .filter(p=>Number.isFinite(p.x) && !Number.isNaN(p.t) && !Number.isNaN(p.h))
+    .filter(p=>p.x>=from && p.t>-40 && p.t<85 && p.h>=0 && p.h<=100) // clamp crazy spikes
+    .sort((a,b)=>a.x-b.x);
+
+  // de-dup timestamps
+  const uniq=[]; for(let i=0;i<cleaned.length;i++){
+    if(i>0 && cleaned[i].x===cleaned[i-1].x) uniq[uniq.length-1]=cleaned[i]; else uniq.push(cleaned[i]);
+  }
+
+  const bucket = bucketSel==='auto'?chooseAutoBucket(rangeStr):bucketSel;
+  if(bucket==='auto') return uniq;
+
+  const floorTo = (ms,b)=>{
+    const d=new Date(ms);
+    if(b==='minute') d.setSeconds(0,0);
+    else if(b==='hour') d.setMinutes(0,0,0);
+    else if(b==='day') d.setHours(0,0,0,0);
+    return d.getTime();
+  };
+
+  const grouped=new Map();
+  for(const p of uniq){
+    const k=floorTo(p.x,bucket);
+    const g=grouped.get(k)||{sumT:0,sumH:0,n:0};
+    g.sumT+=p.t; g.sumH+=p.h; g.n++; grouped.set(k,g);
+  }
+  return [...grouped.entries()].sort((a,b)=>a[0]-b[0]).map(([x,g])=>({x:+x,t:g.sumT/g.n,h:g.sumH/g.n}));
+}
+
+// --- Build charts once (no flicker)
+function buildCharts(){
+  const common = {
+    responsive:true, maintainAspectRatio:false,
+    parsing:false, animation:false, spanGaps:true,
+    interaction:{mode:'nearest', intersect:false},
+    plugins:{ legend:{display:true}, decimation:{enabled:true, algorithm:'lttb'} },
+    elements:{ point:{ radius:0 } },
+    scales:{ x:{type:'time', time:{tooltipFormat:'PPpp'}}, y:{beginAtZero:false} }
+  };
+  tempChart = new Chart($('tempChart').getContext('2d'), {
+    type:'line', data:{datasets:[{label:'Temp °C', data:[]}]}, options: common
+  });
+  humChart = new Chart($('humChart').getContext('2d'), {
+    type:'line', data:{datasets:[{label:'Humidity %', data:[]}]},
+    options:{...common, scales:{ x:{type:'time', time:{tooltipFormat:'PPpp'}}, y:{beginAtZero:true, max:100} }}
+  });
+}
+
+// --- Update charts fast
+function updateChartsFromCached(){
+  const rangeStr=$('rangeSel').value, bucketSel=$('bucketSel').value;
+  const pts = aggregate(cachedRows, rangeStr, bucketSel);
+  tempChart.data.datasets[0].data = pts.map(p=>({x:p.x,y:p.t}));
+  humChart.data.datasets[0].data  = pts.map(p=>({x:p.x,y:p.h}));
+
+  const unit = bucketSel==='auto'?chooseAutoBucket(rangeStr):bucketSel;
+  tempChart.options.scales.x.time.unit = unit==='minute'?'minute':unit==='hour'?'hour':'day';
+  humChart.options.scales.x.time.unit  = tempChart.options.scales.x.time.unit;
+
+  tempChart.update('none'); humChart.update('none');
+}
+
+// --- API calls (relative to Pages domain)
+async function loadLatest(){
+  const deviceId=$('deviceId').value.trim();
+  const data=await fetchJson(`/api/latest?deviceId=${encodeURIComponent(deviceId)}`);
+  if(data.latest){
+    $('tempVal').textContent=Number(data.latest.temp_c).toFixed(1);
+    $('humVal').textContent=Number(data.latest.humidity).toFixed(1);
+    const ts=tsToMs(data.latest.ts);
+    $('tempTs').textContent=new Date(ts).toLocaleString();
+    $('humTs').textContent=new Date(ts).toLocaleString();
+  } else {
+    ['tempVal','humVal'].forEach(id=>$(id).textContent='--');
+    ['tempTs','humTs'].forEach(id=>$(id).textContent='No data yet');
+  }
+}
+async function loadList(){
+  const deviceId=$('deviceId').value.trim();
+  const limit=Number($('limitSel').value);
+  const data=await fetchJson(`/api/readings?deviceId=${encodeURIComponent(deviceId)}&limit=${limit}`);
+  const rows=data.rows||[];
+  cachedRows=rows;
+
+  $('rows').innerHTML = rows.map(r=>{
+    const ts=tsToMs(r.ts);
+    return `<tr>
+      <td>${new Date(ts).toLocaleString()}</td>
+      <td>${Number(r.temp_c).toFixed(1)}</td>
+      <td>${Number(r.humidity).toFixed(1)}</td>
+    </tr>`;
+  }).join('');
+
+  updateChartsFromCached();
+}
+
+// --- Auto-refresh & CSV
+function setIntervalFromSelect(){
+  const s=Number($('intervalSel').value);
+  if(timer) clearInterval(timer);
+  if(s>0) timer=setInterval(()=>{loadLatest();loadList();}, s*1000);
+}
+$('downloadCsv').addEventListener('click', ()=>{
+  const rows=cachedRows.slice().reverse();
+  let csv="timestamp,temp_c,humidity\n";
+  rows.forEach(r=>{ csv+=`${new Date(tsToMs(r.ts)).toISOString()},${Number(r.temp_c)},${Number(r.humidity)}\n`; });
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}), a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download=`readings_${$('deviceId').value.trim()}_${Date.now()}.csv`; a.click();
+});
+
+// Re-render on control changes
+['rangeSel','bucketSel','limitSel'].forEach(id=>{
+  $(id).addEventListener('change', ()=>{ id==='limitSel' ? loadList() : updateChartsFromCached(); });
+});
+$('refresh').addEventListener('click', ()=>{ loadLatest(); loadList(); });
+$('intervalSel').addEventListener('change', setIntervalFromSelect);
+
+// Init
+buildCharts();
+loadLatest().then(loadList).then(setIntervalFromSelect);
+</script>
 </body>
 </html>
